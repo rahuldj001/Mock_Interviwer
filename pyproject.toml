@@ -10,4 +10,8 @@ dependencies = [
     "streamlit-webrtc>=0.63.4",
     "streamlit>=1.49.1",
     "numpy>=2.3.3",
+    "sqlalchemy>=2.0.43",
+    "psycopg2-binary>=2.9.10",
+    "pandas>=2.3.2",
+    "openpyxl>=3.1.5",
 ]
