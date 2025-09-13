@@ -10,6 +10,7 @@ import threading
 from services.gemini_service import GeminiService
 from services.speech_service import SpeechService
 from services.interview_manager import InterviewManager
+from services.database_service import DatabaseService
 from models.interview_models import InterviewState, Question, Response, InterviewReport
 from utils.audio_utils import AudioUtils
 
@@ -140,9 +141,10 @@ def secure_tts_fallback(text: str) -> str:
 def get_services():
     gemini_service = GeminiService()
     speech_service = SpeechService()
-    interview_manager = InterviewManager(gemini_service)
+    database_service = DatabaseService()
+    interview_manager = InterviewManager(gemini_service, database_service)
     audio_utils = AudioUtils()
-    return gemini_service, speech_service, interview_manager, audio_utils
+    return gemini_service, speech_service, interview_manager, audio_utils, database_service
 
 def initialize_session_state():
     """Initialize session state variables"""
@@ -170,7 +172,7 @@ def main():
     )
     
     # Get services
-    gemini_service, speech_service, interview_manager, audio_utils = get_services()
+    gemini_service, speech_service, interview_manager, audio_utils, database_service = get_services()
     
     # Initialize session state
     initialize_session_state()
@@ -269,6 +271,9 @@ def show_welcome_screen(interview_manager, speech_service):
                     "timestamp": datetime.now().isoformat()
                 })
                 
+                # Save to database
+                interview_manager.save_conversation_turn("interviewer", welcome_msg)
+                
                 # Play welcome message if audio mode
                 if st.session_state.audio_mode:
                     try:
@@ -322,6 +327,9 @@ def conduct_interview(interview_manager, speech_service, audio_utils):
                 "message": question_data["question"],
                 "timestamp": datetime.now().isoformat()
             })
+            
+            # Save to database
+            interview_manager.save_conversation_turn("interviewer", question_data["question"])
             
             # Play question if audio mode
             if st.session_state.audio_mode:
@@ -554,6 +562,9 @@ def process_response(response_text, interview_manager, speech_service):
                 "timestamp": datetime.now().isoformat()
             })
             
+            # Save to database
+            interview_manager.save_conversation_turn("candidate", response_text)
+            
             # Evaluate response
             evaluation = interview_manager.evaluate_response(
                 st.session_state.current_question,
@@ -580,6 +591,9 @@ def process_response(response_text, interview_manager, speech_service):
                     "message": follow_up,
                     "timestamp": datetime.now().isoformat()
                 })
+                
+                # Save to database
+                interview_manager.save_conversation_turn("interviewer", follow_up)
                 
                 # Play follow-up if audio mode
                 if st.session_state.audio_mode:
@@ -620,6 +634,16 @@ def complete_interview(interview_manager):
         "message": closing_msg,
         "timestamp": datetime.now().isoformat()
     })
+    
+    # Save to database
+    interview_manager.save_conversation_turn("interviewer", closing_msg)
+    
+    # Generate and save final report
+    try:
+        final_report = interview_manager.generate_interview_report(st.session_state.interview_state)
+        interview_manager.complete_interview_session(st.session_state.interview_state, final_report)
+    except Exception as e:
+        print(f"Error completing interview session: {e}")
     
     st.rerun()
 

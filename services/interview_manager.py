@@ -7,13 +7,34 @@ from data.sample_questions import SAMPLE_QUESTIONS, QUESTION_CATEGORIES
 class InterviewManager:
     """Manages the interview flow and state"""
     
-    def __init__(self, gemini_service):
+    def __init__(self, gemini_service, database_service=None):
         self.gemini_service = gemini_service
+        self.database_service = database_service
         self.max_questions = 8
         self.categories_covered = []
+        self.current_interview_id = None
+        self.current_candidate_id = None
         
     def start_interview(self, candidate_name: str, experience_level: str) -> str:
         """Initialize interview and return welcome message"""
+        # Create or get candidate record
+        if self.database_service:
+            try:
+                self.current_candidate_id = self.database_service.create_or_get_candidate(
+                    name=candidate_name,
+                    experience_level=experience_level
+                )
+                
+                # Create interview session
+                self.current_interview_id = self.database_service.create_interview_session(
+                    candidate_id=self.current_candidate_id,
+                    experience_level=experience_level,
+                    audio_enabled=False  # Will update this based on user choice
+                )
+            except Exception as e:
+                print(f"Database error during interview start: {e}")
+                # Continue without database if there's an error
+        
         try:
             welcome_message = self.gemini_service.generate_welcome_message(
                 candidate_name, 
@@ -73,6 +94,25 @@ class InterviewManager:
             
             # Add metadata
             evaluation["question_id"] = question["id"]
+            
+            # Save to database if available
+            if self.database_service and self.current_interview_id:
+                try:
+                    # Save response
+                    response_id = self.database_service.save_response(
+                        interview_id=self.current_interview_id,
+                        question_text=question.get("question", ""),
+                        response_text=response.answer,
+                        question_category=question.get("category"),
+                        question_difficulty=question.get("difficulty"),
+                        score=evaluation.get("score", 0.0),
+                        evaluation_details=evaluation
+                    )
+                    evaluation["response_id"] = response_id
+                except Exception as e:
+                    print(f"Database error saving response: {e}")
+            
+            
             evaluation["timestamp"] = datetime.now().isoformat()
             evaluation["category"] = question.get("category", "General")
             
@@ -338,3 +378,42 @@ class InterviewManager:
             hiring_recommendation="Strong Hire" if avg_score >= 8 else "Hire" if avg_score >= 6 else "Additional assessment recommended",
             confidence_level="High" if len(scores) >= 6 else "Medium"
         )
+    
+    def save_conversation_turn(self, speaker: str, message: str, metadata: Optional[Dict[str, Any]] = None):
+        """Save a conversation turn to the database"""
+        if self.database_service and self.current_interview_id:
+            try:
+                self.database_service.save_conversation_turn(
+                    interview_id=self.current_interview_id,
+                    speaker=speaker,
+                    message=message,
+                    metadata=metadata or {}
+                )
+            except Exception as e:
+                print(f"Database error saving conversation turn: {e}")
+    
+    def complete_interview_session(self, interview_state: InterviewState, final_report: InterviewReport):
+        """Complete the interview session in the database"""
+        if self.database_service and self.current_interview_id:
+            try:
+                # Calculate overall score from evaluations
+                scores = [e.get("score", 0) for e in interview_state.evaluations]
+                avg_score = sum(scores) / len(scores) if scores else 0.0
+                
+                self.database_service.complete_interview(
+                    interview_id=self.current_interview_id,
+                    overall_score=avg_score,
+                    detailed_feedback=final_report.detailed_feedback
+                )
+            except Exception as e:
+                print(f"Database error completing interview: {e}")
+    
+    def update_audio_preference(self, audio_enabled: bool):
+        """Update the audio preference for the current interview"""
+        if self.database_service and self.current_interview_id:
+            try:
+                # This would require adding a method to the database service
+                # For now, we'll just track it locally
+                pass
+            except Exception as e:
+                print(f"Database error updating audio preference: {e}")
